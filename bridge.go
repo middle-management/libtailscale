@@ -24,6 +24,10 @@ import "io"
 // consumer. On Unix that is an SCM_RIGHTS sendmsg; on Windows a plain record
 // write, since both sides share one handle table.
 //
+// sendConn takes over connFd whether or not it succeeds; the caller must not
+// close it. Only the platform knows whether the receiver gets a copy (Unix) or
+// this very handle (Windows).
+//
 // Kept separate from bridgeStream because only the listener pair needs it — the
 // per-connection pairs in newConn never hand anything over.
 type bridgeConnSender interface {

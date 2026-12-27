@@ -326,8 +326,6 @@ func bridgeListen(s *server, ln net.Listener, listenerOut *C.int) C.int {
 				}
 				netConn.Close()
 			}
-
-			closeBridgeCSide(connFd) // now owned by the receiver
 		}
 	}()
 

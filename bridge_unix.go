@@ -44,6 +44,7 @@ func (s *unixStream) CloseWrite() error { return syscall.Shutdown(s.fd, syscall.
 // description — which is why TsnetAccept keys its remote-address table by the
 // fd it receives rather than by connFd. (Patch 021.)
 func (s *unixStream) sendConn(connFd C.int, addrBuf []byte) error {
+	defer closeBridgeCSide(connFd) // the receiver holds its own copy
 	rights := syscall.UnixRights(int(connFd))
 	return syscall.Sendmsg(s.fd, addrBuf, rights, nil, 0)
 }

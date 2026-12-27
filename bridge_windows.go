@@ -71,8 +71,13 @@ func (s *winStream) sendConn(connFd C.int, addrBuf []byte) error {
 	msg := make([]byte, 4+listenAddrLen)
 	binary.LittleEndian.PutUint32(msg[:4], uint32(int32(connFd)))
 	copy(msg[4:], addrBuf)
-	_, err := s.c.Write(msg)
-	return err
+	if _, err := s.c.Write(msg); err != nil {
+		closeBridgeCSide(connFd)
+		return err
+	}
+	// Not closed here: the receiver now holds this same handle, and closing it
+	// would kill the connection, then whichever socket reuses the number.
+	return nil
 }
 
 // newBridgeStreamPair emulates socketpair(AF_LOCAL, SOCK_STREAM) with the
