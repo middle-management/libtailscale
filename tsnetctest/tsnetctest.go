@@ -10,6 +10,7 @@ package tsnetctest
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#include <fcntl.h>
 #include "../tailscale.h"
 
 char* tmps1;
@@ -26,6 +27,21 @@ int errlen = 512;
 char* err = NULL;
 
 tailscale s1, s2;
+
+// check_cloexec fails the test if fd is not close-on-exec. Listener
+// and connection fds must not leak into processes the host forks.
+int check_cloexec(int fd) {
+	int flags = fcntl(fd, F_GETFD);
+	if (flags == -1) {
+		snprintf(err, errlen, "fcntl(%d, F_GETFD): errno %d (%s)", fd, errno, strerror(errno));
+		return 1;
+	}
+	if (!(flags & FD_CLOEXEC)) {
+		snprintf(err, errlen, "fd %d is not close-on-exec", fd);
+		return 1;
+	}
+	return 0;
+}
 
 int set_err(tailscale sd, char tag) {
 	err[0] = tag;
@@ -74,15 +90,24 @@ int test_conn() {
 	if ((ret = tailscale_listen(s1, "tcp", ":8081", &ln)) != 0) {
 		return set_err(s1, '8');
 	}
+	if (check_cloexec(ln)) {
+		return 1;
+	}
 
 	tailscale_conn w;
 	if ((ret = tailscale_dial(s2, "tcp", "100.64.0.1:8081", &w)) != 0) {
 		return set_err(s2, '9');
 	}
+	if (check_cloexec(w)) {
+		return 1;
+	}
 
 	tailscale_conn r;
 	if ((ret = tailscale_accept(ln, &r)) != 0) {
 		return set_err(s2, 'a');
+	}
+	if (check_cloexec(r)) {
+		return 1;
 	}
 
 	const char want[] = "hello";
@@ -130,6 +155,43 @@ int close_conn() {
 	}
 	if (tailscale_close(s2) != 0) {
 		return set_err(s2, 'e');
+	}
+	return 0;
+}
+
+// test_funnel_no_cert_domains checks that enabling funnel on a node
+// whose tailnet has no HTTPS cert domains fails with an error instead
+// of crashing the process.
+int test_funnel_no_cert_domains() {
+	if (err == NULL) {
+		err = calloc(errlen, 1);
+	}
+	tailscale s = tailscale_new();
+	if (tailscale_set_control_url(s, control_url) != 0) {
+		return set_err(s, 'a');
+	}
+	if (tailscale_set_dir(s, tmps1) != 0) {
+		return set_err(s, 'b');
+	}
+	if (tailscale_set_logfd(s, -1) != 0) {
+		return set_err(s, 'c');
+	}
+	if (tailscale_up(s) != 0) {
+		return set_err(s, 'd');
+	}
+	int ret = tailscale_enable_funnel_to_localhost_plaintext_http1(s, 8080);
+	if (ret == 0) {
+		snprintf(err, errlen, "funnel enabled without cert domains");
+		return 1;
+	}
+	char msg[256] = {0};
+	tailscale_errmsg(s, msg, sizeof msg - 1);
+	if (msg[0] == '\0') {
+		snprintf(err, errlen, "funnel failed (%d) with empty errmsg", ret);
+		return 1;
+	}
+	if (tailscale_close(s) != 0) {
+		return set_err(s, 'e');
 	}
 	return 0;
 }
@@ -365,6 +427,35 @@ func RunTestConn(t *testing.T) {
 	}
 
 	if C.close_conn() != 0 {
+		t.Fatal(C.GoString(C.err))
+	}
+}
+
+// RunTestFunnelNoCertDomains runs the C-side test_funnel_no_cert_domains.
+func RunTestFunnelNoCertDomains(t *testing.T) {
+	netns.SetEnabled(false)
+	t.Cleanup(func() {
+		netns.SetEnabled(true)
+	})
+
+	derpLogf := logger.Discard
+	if *verboseDERP {
+		derpLogf = t.Logf
+	}
+	derpMap := integration.RunDERPAndSTUN(t, derpLogf, "127.0.0.1")
+	control := &testcontrol.Server{
+		DERPMap: derpMap,
+	}
+	control.HTTPTestServer = httptest.NewUnstartedServer(control)
+	control.HTTPTestServer.Start()
+	t.Cleanup(control.HTTPTestServer.Close)
+	C.control_url = C.CString(control.HTTPTestServer.URL)
+
+	tmp := filepath.Join(t.TempDir(), "s1")
+	os.MkdirAll(tmp, 0755)
+	C.tmps1 = C.CString(tmp)
+
+	if C.test_funnel_no_cert_domains() != 0 {
 		t.Fatal(C.GoString(C.err))
 	}
 }

@@ -52,7 +52,7 @@ func (s *unixStream) sendConn(connFd C.int, addrBuf []byte) error {
 // newBridgeStreamPair returns the Go end and the C-side descriptor of a
 // connected stream pair.
 func newBridgeStreamPair() (bridgeStream, C.int, error) {
-	fds, err := syscall.Socketpair(syscall.AF_LOCAL, syscall.SOCK_STREAM, 0)
+	fds, err := socketpair()
 	if err != nil {
 		return nil, 0, err
 	}
@@ -75,7 +75,7 @@ func recvBridgeConn(listenerFd C.int, rec []byte) (connFd C.int, err error) {
 			// the cmsg rode with the record's first byte; only the tail remains
 			oob = nil
 		}
-		nn, on, _, _, err := syscall.Recvmsg(int(listenerFd), rec[n:], oob, syscall.MSG_WAITALL)
+		nn, on, _, _, err := syscall.Recvmsg(int(listenerFd), rec[n:], oob, recvFlags)
 		n += nn
 		if nn > 0 && oob != nil {
 			oobn = on
@@ -105,6 +105,7 @@ func recvBridgeConn(listenerFd C.int, rec []byte) (connFd C.int, err error) {
 	if len(fds) != 1 {
 		return 0, fmt.Errorf("libtailscale: got %d FDs, want 1", len(fds))
 	}
+	closeOnExec(fds[0])
 	return C.int(fds[0]), nil
 }
 
@@ -122,7 +123,7 @@ func (p *unixPacket) Close() error                { return syscall.Close(p.fd) }
 // the occasional keyframe burst overflows that and the kernel drops datagrams
 // silently.
 func newBridgePacketPair(sockBuf int) (bridgePacket, C.int, error) {
-	fds, err := syscall.Socketpair(syscall.AF_LOCAL, syscall.SOCK_DGRAM, 0)
+	fds, err := socketpairType(syscall.SOCK_DGRAM)
 	if err != nil {
 		return nil, 0, err
 	}
